@@ -8,9 +8,9 @@
     "enabled": true
   },
 
+  "keep_vars": true,
   "vars": {
-    "PUBLIC_TURNSTILE_SITE_KEY": "0x4AAAAAACzHeMCBJfbGLvjRdMJXyFnpY3s",
-    "PUBLIC_GA_MEASUREMENT_ID": ""
+    "PUBLIC_TURNSTILE_SITE_KEY": "0x4AAAAAACzHeMCBJfbGLvjRdMJXyFnpY3s"
   },
 
   "d1_databases": [

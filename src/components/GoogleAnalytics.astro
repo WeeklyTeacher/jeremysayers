@@ -1,7 +1,8 @@
 ---
+import { env } from 'cloudflare:workers';
 import { site } from "../data/site";
 
-const measurementId = import.meta.env.PUBLIC_GA_MEASUREMENT_ID?.trim();
+const measurementId = (env.PUBLIC_GA_MEASUREMENT_ID || env.PUBLIC_GA4_MEASUREMENT_ID || import.meta.env.PUBLIC_GA_MEASUREMENT_ID || import.meta.env.PUBLIC_GA4_MEASUREMENT_ID || '').trim();
 const consentStorageKey = "jeremysayers_privacy_preferences_v2";
 ---
 
@@ -69,7 +70,7 @@ const consentStorageKey = "jeremysayers_privacy_preferences_v2";
           </div>
 
           <p class="privacy-consent__note">
-            Optional choices begin turned off. You can reopen this panel from the footer at any time.
+            Your saved choices apply on every visit. You can reopen this panel from the footer at any time.
           </p>
           <div class="privacy-consent__modal-actions">
             <button type="button" data-privacy-reject>Reject all</button>
@@ -85,146 +86,176 @@ const consentStorageKey = "jeremysayers_privacy_preferences_v2";
 {
   measurementId && (
     <script is:inline define:vars={{ measurementId, consentStorageKey }}>
-      (() => {
-        const CONSENT_VERSION = 2;
-        const CONSENT_LIFETIME_MS = 180 * 24 * 60 * 60 * 1000;
-        const banner = document.querySelector("[data-privacy-banner]");
-        const dialog = document.querySelector("[data-privacy-dialog]");
-        const form = document.querySelector("[data-privacy-form]");
-        const analyticsInput = document.querySelector("[data-privacy-analytics]");
-        let googleAnalyticsLoaded = false;
-
-        const readPreferences = () => {
-          try {
-            const raw = localStorage.getItem(consentStorageKey);
-            if (!raw) return null;
-            const saved = JSON.parse(raw);
-            if (
-              saved?.version !== CONSENT_VERSION ||
-              typeof saved?.analytics !== "boolean" ||
-              Date.parse(saved?.expiresAt || "") <= Date.now()
-            ) {
-              localStorage.removeItem(consentStorageKey);
-              return null;
-            }
-            return saved;
-          } catch {
-            localStorage.removeItem(consentStorageKey);
-            return null;
-          }
-        };
-
-        const deleteAnalyticsCookies = () => {
-          const hostParts = window.location.hostname.split(".");
-          const domains = [window.location.hostname];
-          for (let index = 1; index < hostParts.length - 1; index += 1) {
-            domains.push(`.${hostParts.slice(index).join(".")}`);
-          }
-          const cookieNames = document.cookie
-            .split(";")
-            .map((cookie) => cookie.split("=")[0]?.trim())
-            .filter((name) => name === "_ga" || name?.startsWith("_ga_"));
-
-          for (const name of cookieNames) {
-            document.cookie = `${name}=; Max-Age=0; path=/; SameSite=Lax`;
-            for (const domain of domains) {
-              document.cookie = `${name}=; Max-Age=0; path=/; domain=${domain}; SameSite=Lax`;
-            }
-          }
-        };
-
-        const loadGoogleAnalytics = () => {
-          if (googleAnalyticsLoaded) return;
-          googleAnalyticsLoaded = true;
-          window.dataLayer = window.dataLayer || [];
-          window.gtag = window.gtag || function gtag(){ window.dataLayer.push(arguments); };
-          window.gtag("consent", "default", {
-            analytics_storage: "denied",
-            ad_storage: "denied",
-            ad_user_data: "denied",
-            ad_personalization: "denied",
-            functionality_storage: "granted",
-            security_storage: "granted",
-          });
-          window.gtag("consent", "update", {
-            analytics_storage: "granted",
-            ad_storage: "denied",
-            ad_user_data: "denied",
-            ad_personalization: "denied",
-          });
-          window.gtag("js", new Date());
-          window.gtag("config", measurementId, {
-            anonymize_ip: true,
-            allow_google_signals: false,
-            allow_ad_personalization_signals: false,
-            page_location: `${window.location.origin}${window.location.pathname}`,
-          });
-
-          const script = document.createElement("script");
-          script.async = true;
-          script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(measurementId)}`;
-          document.head.appendChild(script);
-        };
-
-        const writePreferences = (analytics) => {
-          const previous = readPreferences();
-          const saved = {
-            version: CONSENT_VERSION,
-            analytics: Boolean(analytics),
-            updatedAt: new Date().toISOString(),
-            expiresAt: new Date(Date.now() + CONSENT_LIFETIME_MS).toISOString(),
-          };
-          localStorage.setItem(consentStorageKey, JSON.stringify(saved));
-          if (saved.analytics) loadGoogleAnalytics();
-          else deleteAnalyticsCookies();
-          if (banner instanceof HTMLElement) banner.hidden = true;
-          if (dialog instanceof HTMLDialogElement && dialog.open) dialog.close();
-          if (previous?.analytics && !saved.analytics) window.location.reload();
-        };
-
-        const openPreferences = () => {
-          const saved = readPreferences();
-          if (analyticsInput instanceof HTMLInputElement) analyticsInput.checked = saved?.analytics === true;
-          if (dialog instanceof HTMLDialogElement && !dialog.open) dialog.showModal();
-        };
-
-        const saved = readPreferences();
-        if (saved?.analytics) loadGoogleAnalytics();
-        else if (!saved && banner instanceof HTMLElement) banner.hidden = false;
-
-        document.addEventListener("click", (event) => {
-          const target = event.target instanceof Element ? event.target : null;
-          if (!target) return;
-          if (target.closest("[data-privacy-accept]")) {
-            event.preventDefault();
-            writePreferences(true);
-          } else if (target.closest("[data-privacy-reject]")) {
-            event.preventDefault();
-            writePreferences(false);
-          } else if (target.closest("[data-privacy-open], [data-privacy-preferences]")) {
-            event.preventDefault();
-            openPreferences();
-          } else if (target.closest("[data-privacy-close]")) {
-            event.preventDefault();
-            if (dialog instanceof HTMLDialogElement && dialog.open) dialog.close();
-          }
-        });
-
-        form?.addEventListener("submit", (event) => {
-          event.preventDefault();
-          writePreferences(analyticsInput instanceof HTMLInputElement && analyticsInput.checked);
-        });
-
-        dialog?.addEventListener("close", () => {
-          if (!readPreferences() && banner instanceof HTMLElement) banner.hidden = false;
-        });
-
-        window.PrivacyConsent = {
-          open: openPreferences,
-          getPreferences: readPreferences,
-        };
-      })();
-    </script>
+// Keep Analytics region-aware while honoring explicit choices everywhere.
+(() => {
+  const key = consentStorageKey;
+  const analyticsId = measurementId;
+  const adsClient = '';
+  const supportsMedia = false;
+  const supportsAds = false;
+  const registry = window.__siteConsentManagers || (window.__siteConsentManagers = {});
+  if (registry[key]) { registry[key].refresh(); return; }
+  const lifetime = 180 * 24 * 60 * 60 * 1000;
+  const regulated = new Set('AT BE BG HR CY CZ DK EE FI FR DE GR HU IE IT LV LT LU MT NL PL PT RO SK SI ES SE IS LI NO GB CH'.split(' '));
+  let memory = null;
+  let loaded = false;
+  let allowed = false;
+  let lastPage = '';
+  let needsChoice = true;
+  let current = null;
+  const find = (selector) => document.querySelector(selector);
+  const readPreferences = () => {
+    try {
+      const raw = localStorage.getItem(key);
+      if (!raw) return memory;
+      const saved = JSON.parse(raw);
+      if (saved?.version === 2 && typeof saved.analytics === 'boolean' &&
+          Number.isFinite(Date.parse(saved.expiresAt)) && Date.parse(saved.expiresAt) > Date.now()) return saved;
+      localStorage.removeItem(key);
+    } catch { /* Storage can be unavailable; choices still apply to this page. */ }
+    return memory;
+  };
+  window.dataLayer = window.dataLayer || [];
+  window.gtag = window.gtag || function gtag() { window.dataLayer.push(arguments); };
+  const consent = (analytics) => ({
+    analytics_storage: analytics ? 'granted' : 'denied',
+    ad_storage: 'denied', ad_user_data: 'denied', ad_personalization: 'denied',
+    functionality_storage: 'granted', security_storage: 'granted',
+  });
+  window.gtag('consent', 'default', consent(false));
+  const deleteAnalyticsCookies = () => {
+    const parts = window.location.hostname.split('.');
+    const domains = new Set([window.location.hostname, '.' + window.location.hostname]);
+    for (let i = 1; i < parts.length - 1; i += 1) {
+      domains.add(parts.slice(i).join('.')); domains.add('.' + parts.slice(i).join('.'));
+    }
+    for (const cookie of document.cookie.split(';')) {
+      const name = cookie.split('=')[0].trim();
+      if (!/^(_ga(?:_|$)|_gid$|_gat(?:_|$))/.test(name)) continue;
+      document.cookie = `${name}=; Max-Age=0; path=/; SameSite=Lax`;
+      for (const domain of domains) document.cookie = `${name}=; Max-Age=0; path=/; domain=${domain}; SameSite=Lax`;
+    }
+  };
+  const trackPage = () => {
+    const url = `${window.location.origin}${window.location.pathname}`;
+    if (!allowed || !loaded || lastPage === url) return;
+    lastPage = url;
+    window.gtag('event', 'page_view', { page_location: url, page_path: window.location.pathname, page_title: document.title });
+  };
+  const loadAnalytics = () => {
+    if (!analyticsId || loaded) return;
+    loaded = true;
+    window.gtag('js', new Date());
+    window.gtag('config', analyticsId, { send_page_view: false, allow_google_signals: false,
+      allow_ad_personalization_signals: false, page_location: `${window.location.origin}${window.location.pathname}` });
+    const script = document.createElement('script');
+    script.async = true;
+    script.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(analyticsId)}`;
+    document.head.appendChild(script);
+  };
+  const updateMedia = (enabled) => {
+    if (!supportsMedia) return;
+    document.querySelectorAll('[data-consent-external-src]').forEach((frame) => {
+      if (!(frame instanceof HTMLIFrameElement)) return;
+      const src = frame.dataset.consentExternalSrc;
+      if (enabled && src && !frame.getAttribute('src')) frame.src = src;
+      if (!enabled) frame.removeAttribute('src');
+      frame.hidden = !enabled;
+    });
+    document.querySelectorAll('[data-consent-external-placeholder]').forEach((el) => { el.hidden = enabled; });
+  };
+  const loadAdvertising = () => {
+    if (!adsClient || document.querySelector('[data-privacy-adsense]')) return;
+    const script = document.createElement('script');
+    script.async = true; script.crossOrigin = 'anonymous'; script.dataset.privacyAdsense = 'true';
+    script.src = `https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=${encodeURIComponent(adsClient)}`;
+    document.head.appendChild(script);
+  };
+  const apply = (preferences) => {
+    current = preferences;
+    allowed = preferences?.analytics === true;
+    if (analyticsId) window[`ga-disable-${analyticsId}`] = !allowed;
+    const signals = consent(allowed);
+    if (supportsAds && preferences?.advertising === true) {
+      signals.ad_storage = signals.ad_user_data = signals.ad_personalization = 'granted';
+    }
+    window.gtag('consent', 'update', signals);
+    if (allowed) { loadAnalytics(); trackPage(); } else deleteAnalyticsCookies();
+    if (preferences?.advertising) loadAdvertising();
+    updateMedia(preferences?.externalMedia === true);
+  };
+  const refresh = () => {
+    const banner = find('[data-privacy-banner]');
+    if (banner) banner.hidden = !needsChoice || Boolean(readPreferences());
+    updateMedia(current?.externalMedia === true);
+    trackPage();
+  };
+  const save = (analytics, advertising = false, externalMedia = false) => {
+    const previous = current;
+    const saved = { version: 2, analytics: Boolean(analytics),
+      ...(supportsAds ? { advertising: Boolean(advertising) } : {}),
+      ...(supportsMedia ? { externalMedia: Boolean(externalMedia) } : {}),
+      updatedAt: new Date().toISOString(), expiresAt: new Date(Date.now() + lifetime).toISOString() };
+    memory = saved;
+    try { localStorage.setItem(key, JSON.stringify(saved)); } catch { /* Apply even without persistence. */ }
+    needsChoice = false;
+    apply(saved);
+    const dialog = find('[data-privacy-dialog]');
+    if (dialog instanceof HTMLDialogElement && dialog.open) dialog.close();
+    refresh();
+    window.dispatchEvent(new CustomEvent('privacy-consent-changed', { detail: saved }));
+    if (previous?.advertising && !saved.advertising) window.location.reload();
+  };
+  const open = () => {
+    const saved = readPreferences() || current;
+    for (const [selector, value] of [['analytics', saved?.analytics], ['advertising', saved?.advertising], ['external-media', saved?.externalMedia]]) {
+      const input = find(`[data-privacy-${selector}]`);
+      if (input instanceof HTMLInputElement) input.checked = value === true;
+    }
+    const dialog = find('[data-privacy-dialog]');
+    if (dialog instanceof HTMLDialogElement && !dialog.open) dialog.showModal();
+  };
+  const initialize = async () => {
+    const saved = readPreferences();
+    if (saved) { needsChoice = false; apply(saved); refresh(); return; }
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 1500);
+    let country = null;
+    try {
+      const response = await fetch('/cdn-cgi/trace', { cache: 'no-store', signal: controller.signal });
+      if (response.ok) country = (await response.text()).match(/^loc=([A-Z]{2})\r?$/m)?.[1] || null;
+    } catch { /* Unknown location keeps opt-in controls available. */ }
+    finally { window.clearTimeout(timeout); }
+    // A choice made while geolocation was loading always wins.
+    const latest = readPreferences();
+    if (latest) { needsChoice = false; apply(latest); }
+    else if (country && !regulated.has(country)) { needsChoice = false; apply({ analytics: true, advertising: false, externalMedia: false }); }
+    else { needsChoice = true; apply({ analytics: false, advertising: false, externalMedia: false }); }
+    refresh();
+  };
+  document.addEventListener('click', (event) => {
+    const target = event.target instanceof Element ? event.target : null;
+    if (!target) return;
+    if (target.closest('[data-privacy-accept]')) { event.preventDefault(); save(true); }
+    else if (target.closest('[data-privacy-reject]')) { event.preventDefault(); save(false); }
+    else if (target.closest('[data-privacy-open], [data-privacy-preferences]')) { event.preventDefault(); open(); }
+    else if (target.closest('[data-privacy-close]')) {
+      event.preventDefault(); const dialog = find('[data-privacy-dialog]');
+      if (dialog instanceof HTMLDialogElement && dialog.open) dialog.close();
+    }
+  });
+  document.addEventListener('submit', (event) => {
+    if (!(event.target instanceof Element) || !event.target.matches('[data-privacy-form]')) return;
+    event.preventDefault();
+    save(find('[data-privacy-analytics]')?.checked === true,
+      find('[data-privacy-advertising]')?.checked === true, find('[data-privacy-external-media]')?.checked === true);
+  });
+  document.addEventListener('astro:page-load', refresh);
+  registry[key] = { refresh };
+  window.PrivacyConsent = { open, openPreferences: open, getPreferences: readPreferences };
+  initialize();
+})();
+</script>
   )
 }
 
